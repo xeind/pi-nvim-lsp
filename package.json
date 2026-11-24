@@ -1,0 +1,26 @@
+{
+  "name": "pi-nvim-lsp",
+  "version": "0.1.0",
+  "description": "Pi uses the language servers, file types and settings from your Neovim configuration.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": ["pi-package", "neovim", "lsp", "mason"],
+  "pi": {
+    "extensions": ["./src/index.ts"]
+  },
+  "files": ["src", "export", "README.md", "LICENSE"],
+  "scripts": {
+    "check": "tsc --noEmit && node --test 'test/*.test.ts'"
+  },
+  "dependencies": {
+    "vscode-jsonrpc": "^8.2.1"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.6.0",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}
