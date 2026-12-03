@@ -6,7 +6,7 @@ import { LanguageServer } from "./language-server.ts";
 import type { NeovimLanguageSetup } from "./neovim-export.ts";
 
 export function filetypeOf(path: string, setup: NeovimLanguageSetup): string | undefined {
-  const filetype = setup.extensions[extname(path).slice(1).toLowerCase()];
+  const filetype = setup.filenames?.[basename(path)] ?? setup.extensions[extname(path).slice(1).toLowerCase()];
   // Neovim reads the #! line of a .sh file: `#!/bin/zsh` makes it zsh, so bashls (whose ShellCheck
   // rejects zsh with an error) does not attach.
   if (filetype !== "sh") return filetype;
