@@ -9,6 +9,7 @@ import { Type } from "typebox";
 import { formatDiagnostic, formatHover, formatLocations, formatSymbols, positionOfSymbol } from "./format.ts";
 import type { LanguageServer } from "./language-server.ts";
 import { exportNeovimLanguageSetup, type NeovimLanguageSetup } from "./neovim-export.ts";
+import { formatWithNeovim } from "./neovim-format.ts";
 import { ServerRegistry } from "./server-registry.ts";
 
 const DIAGNOSTICS_TIMEOUT_MS = 8_000;
@@ -197,6 +198,36 @@ export default function (pi: ExtensionAPI) {
         }
       }
       return text(`No symbols found in ${params.path}.`);
+    },
+  });
+
+  pi.registerTool({
+    name: "nvim_format",
+    label: "Neovim format",
+    description:
+      "Format files with the formatters the user's Neovim runs (conform.nvim: prettierd, stylua, black and so on) and save them. Pass every file to format in one call. Changes files on disk: re-read a formatted file before editing it again.",
+    parameters: Type.Object({ paths: Type.Array(fileParameter, { description: "Files to format", minItems: 1 }) }),
+    async execute(_id, params, _signal, _update, ctx) {
+      const paths = params.paths.map((path) => absolute(path, ctx.cwd));
+      let results;
+      try {
+        results = await formatWithNeovim(paths);
+      } catch (error) {
+        return text(`Not formatted: ${(error as Error).message}`);
+      }
+      const shown = (path: string) => relative(ctx.cwd, path) || path;
+      const lines = results.map((result) => {
+        const by = result.formatters.length ? ` (${result.formatters.join(", ")})` : "";
+        if (result.error && !result.changed) return `${shown(result.path)}: not formatted, ${result.error}`;
+        return `${shown(result.path)}: ${result.changed ? "formatted" : "already formatted"}${by}${result.error ? `; ${result.error}` : ""}`;
+      });
+      const changed = results.filter((result) => result.changed);
+      if (changed.length) lines.push(`\nRe-read ${changed.length === 1 ? "this file" : "these files"} before editing: the text changed.`);
+      for (const result of changed) {
+        const found = await diagnosticLines(result.path, ctx.cwd, EDIT_DIAGNOSTICS_TIMEOUT_MS, true).catch(() => undefined);
+        if (found?.lines.length) lines.push(`\nLanguage server errors in ${shown(result.path)}:\n${found.lines.slice(0, EDIT_DIAGNOSTICS_LIMIT).join("\n")}`);
+      }
+      return text(lines.join("\n"));
     },
   });
 

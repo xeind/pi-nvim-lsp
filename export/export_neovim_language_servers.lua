@@ -7,17 +7,20 @@
 -- Neovim loads the user's whole configuration, so the export sees whatever it sets up:
 -- vim.lsp.config/vim.lsp.enable (Neovim 0.11+), lsp/*.lua files, mason-lspconfig, or
 -- nvim-lspconfig's older require("lspconfig").<name>.setup{}. No file layout is assumed.
-local out_path = assert(vim.env.PI_NVIM_LSP_EXPORT_OUT, "PI_NVIM_LSP_EXPORT_OUT is not set")
-
--- A configuration can test this to skip work that an export does not need.
-vim.g.pi_nvim_lsp_export = true
 
 -- No process starts during the export: a plugin manager would install or update plugins and
 -- rewrite its lockfile, and Mason would install servers. vim.system and most plugins spawn
--- through vim.uv.spawn.
+-- through vim.uv.spawn. The guards come first, so nothing below can leave the configuration unguarded.
 local function refuse() error("pi-nvim-lsp export: starting processes is disabled") end
 vim.uv.spawn = refuse
 vim.fn.jobstart = refuse
+
+-- Without its output path, quit before the configuration loads.
+local out_path = vim.env.PI_NVIM_LSP_EXPORT_OUT
+if not out_path then vim.cmd("cquit 2") end
+
+-- A configuration can test this to skip work that an export does not need.
+vim.g.pi_nvim_lsp_export = true
 
 local function plain(value)
   local kind = type(value)
