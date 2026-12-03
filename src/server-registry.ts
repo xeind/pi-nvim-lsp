@@ -1,12 +1,35 @@
 // Decides which configured servers handle a file and in which workspace
 // root, and keeps one running server per (server, root) pair.
-import { existsSync } from "node:fs";
-import { dirname, extname, join, parse } from "node:path";
+import { closeSync, existsSync, openSync, readSync } from "node:fs";
+import { basename, dirname, extname, join, parse } from "node:path";
 import { LanguageServer } from "./language-server.ts";
 import type { NeovimLanguageSetup } from "./neovim-export.ts";
 
 export function filetypeOf(path: string, setup: NeovimLanguageSetup): string | undefined {
-  return setup.extensions[extname(path).slice(1).toLowerCase()];
+  const filetype = setup.extensions[extname(path).slice(1).toLowerCase()];
+  // Neovim reads the #! line of a .sh file: `#!/bin/zsh` makes it zsh, so bashls (whose ShellCheck
+  // rejects zsh with an error) does not attach.
+  if (filetype !== "sh") return filetype;
+  const shell = shebangShell(path);
+  return shell === "zsh" || shell === "fish" ? shell : filetype;
+}
+
+/** The program a file's #! line runs, through env if present: "zsh" for `#!/usr/bin/env -S zsh -f`. */
+function shebangShell(path: string): string | undefined {
+  let file: number | undefined;
+  try {
+    file = openSync(path, "r");
+    const buffer = Buffer.alloc(256);
+    const line = buffer.toString("utf8", 0, readSync(file, buffer, 0, 256, 0)).split("\n")[0] ?? "";
+    if (!line.startsWith("#!")) return undefined;
+    const words = line.slice(2).trim().split(/\s+/);
+    const program = basename(words[0] ?? "");
+    return program === "env" ? basename(words.slice(1).find((word) => !word.startsWith("-")) ?? "") : program;
+  } catch {
+    return undefined; // Not written yet, or unreadable: the extension decides.
+  } finally {
+    if (file !== undefined) closeSync(file);
+  }
 }
 
 /**
