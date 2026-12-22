@@ -1,6 +1,7 @@
 // pi-nvim-lsp: Pi uses the language servers, file types and settings from
-// your Neovim configuration. Servers start on first use, one per project
-// root, and every server Neovim attaches to a file answers for it in Pi too.
+// your Neovim configuration. Servers are off until /nvim-lsp on (or
+// PI_NVIM_LSP=on); then they start on first use, one per project root, and
+// every server Neovim attaches to a file answers for it in Pi too.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -28,11 +29,20 @@ const text = (value: string) => ({ content: [{ type: "text" as const, text: valu
 
 export default function (pi: ExtensionAPI) {
   appendMasonBin(process.env);
+  // Each session runs its own servers, so many sessions multiply their memory.
+  let serversOn = process.env.PI_NVIM_LSP === "on";
   let registry: ServerRegistry | undefined;
   let loading: Promise<ServerRegistry> | undefined;
   let loadError: string | undefined;
 
+  const stopServers = async () => {
+    await registry?.stopAll();
+    registry = undefined;
+    loading = undefined;
+  };
+
   const load = (): Promise<ServerRegistry> => {
+    if (!serversOn) return Promise.reject(new Error("Language servers are off in this session. Run /nvim-lsp on to start them."));
     loading ??= exportNeovimLanguageSetup()
       .then((setup: NeovimLanguageSetup) => {
         registry = new ServerRegistry(setup);
@@ -252,12 +262,21 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.registerCommand("nvim-lsp", {
-    description: "Show the Neovim language servers Pi uses; /nvim-lsp refresh re-reads the Neovim configuration",
+    description:
+      "Language servers for this session: /nvim-lsp on, /nvim-lsp off, /nvim-lsp refresh re-reads the Neovim configuration; no argument shows them",
     handler: async (args, ctx) => {
-      if (args?.trim() === "refresh") {
-        await registry?.stopAll();
-        registry = undefined;
-        loading = undefined;
+      const action = args?.trim();
+      if (action === "on") serversOn = true;
+      if (action === "off") {
+        serversOn = false;
+        await stopServers();
+        ctx.ui.notify("Language servers off in this session; running ones stopped.", "info");
+        return;
+      }
+      if (action === "refresh") await stopServers();
+      if (!serversOn) {
+        ctx.ui.notify("Language servers are off in this session. Run /nvim-lsp on to start them.", "info");
+        return;
       }
       try {
         const current = await load();
@@ -272,7 +291,5 @@ export default function (pi: ExtensionAPI) {
     },
   });
 
-  pi.on("session_shutdown", async () => {
-    await registry?.stopAll();
-  });
+  pi.on("session_shutdown", stopServers);
 }

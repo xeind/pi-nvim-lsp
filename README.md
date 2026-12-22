@@ -16,12 +16,17 @@ file types, started from wherever Neovim finds them (Mason, your `PATH`, a proje
 | `lsp_symbols` | Outline of a file |
 | `nvim_format` | Formats files with your conform.nvim formatters and saves the ones that changed |
 
-After each edit or write, Pi adds up to ten language server errors for that file to the
-result, so the model sees a broken build at once. Servers start on first use, one per
-project root, and stop when the session ends.
+Language servers are off in each new session. Every session runs its own servers, so
+many open sessions add up to gigabytes of memory. `/nvim-lsp on` turns them on for the
+current session; set `PI_NVIM_LSP=on` to start every session with them on.
+
+While they are on, Pi adds up to ten language server errors to the result of each edit or
+write, so the model sees a broken build at once. Servers start on first use, one per
+project root, and stop with `/nvim-lsp off` or when the session ends. `nvim_format`
+works either way; it starts its own short-lived Neovim.
 
 `/nvim-lsp` lists the servers read from Neovim and the ones running.
-`/nvim-lsp refresh` reads the Neovim configuration again.
+`/nvim-lsp off` stops them. `/nvim-lsp refresh` reads the Neovim configuration again.
 
 ## Requirements
 
