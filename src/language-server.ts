@@ -39,6 +39,8 @@ export class LanguageServer {
   private readonly diagnostics = new Map<string, Diagnostic[]>();
   private readonly lastSync = new Map<string, number>();
   private readonly lastPublish = new Map<string, number>();
+  private answersDiagnosticRequests = false;
+  private unansweredWaitMs = 0;
   private stderr = "";
 
   constructor(name: string, root: string, definition: ServerDefinition) {
@@ -86,12 +88,13 @@ export class LanguageServer {
       (params: { uri: string; diagnostics: Diagnostic[] }) => {
         this.diagnostics.set(params.uri, params.diagnostics);
         this.lastPublish.set(params.uri, Date.now());
+        this.unansweredWaitMs = 0;
       },
     );
     connection.listen();
 
     const rootUri = pathToFileURL(this.root).href;
-    await connection.sendRequest("initialize", {
+    const { capabilities } = await connection.sendRequest<{ capabilities: { diagnosticProvider?: unknown } }>("initialize", {
       processId: process.pid,
       rootUri,
       rootPath: this.root,
@@ -109,6 +112,7 @@ export class LanguageServer {
         },
       },
     });
+    this.answersDiagnosticRequests = Boolean(capabilities.diagnosticProvider);
     await connection.sendNotification("initialized", {});
     await connection.sendNotification("workspace/didChangeConfiguration", { settings });
   }
@@ -135,18 +139,50 @@ export class LanguageServer {
   }
 
   /**
-   * Diagnostics after the last sync: waits for the server to publish, then
-   * for it to go quiet, because some servers publish in several rounds.
+   * Diagnostics after the last sync. A server that answers diagnostic requests
+   * (vscode-eslint) is asked; some offer them and then refuse (vscode-css).
+   * Others are waited for until they publish and go
+   * quiet, because some publish in several rounds, and some never publish
+   * (marksman).
    */
   async diagnosticsFor(uri: string, timeoutMs: number): Promise<Diagnostic[]> {
-    const deadline = Date.now() + timeoutMs;
+    if (this.answersDiagnosticRequests) {
+      const requested = await this.requestDiagnostics(uri, timeoutMs);
+      if (requested) return requested;
+      this.answersDiagnosticRequests = false;
+    }
+    const waitMs = this.waitLimitMs(timeoutMs);
+    const deadline = Date.now() + waitMs;
     const synced = this.lastSync.get(uri) ?? 0;
     while (Date.now() < deadline) {
       const published = this.lastPublish.get(uri) ?? 0;
       if (published >= synced && Date.now() - published >= DIAGNOSTICS_QUIET_MS) break;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
+    if (this.lastPublish.size === 0) this.unansweredWaitMs = Math.max(this.unansweredWaitMs, waitMs);
     return this.diagnostics.get(uri) ?? [];
+  }
+
+  private waitLimitMs(timeoutMs: number): number {
+    const alreadyUnanswered = timeoutMs <= this.unansweredWaitMs;
+    return alreadyUnanswered ? Math.min(timeoutMs, DIAGNOSTICS_QUIET_MS) : timeoutMs;
+  }
+
+  /** Undefined when the server refuses the request. */
+  private async requestDiagnostics(uri: string, timeoutMs: number): Promise<Diagnostic[] | undefined> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<{ items?: Diagnostic[] }>((resolve) => {
+      timer = setTimeout(() => resolve({}), timeoutMs);
+    });
+    try {
+      const answer = this.request<{ items?: Diagnostic[] }>("textDocument/diagnostic", { textDocument: { uri } });
+      return (await Promise.race([answer, timeout])).items ?? [];
+    } catch (error) {
+      if (error instanceof rpc.ResponseError && error.code === rpc.ErrorCodes.MethodNotFound) return undefined;
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async request<T>(method: string, params: unknown): Promise<T> {
